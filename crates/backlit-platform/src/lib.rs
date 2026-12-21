@@ -5,7 +5,6 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 
 pub use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
@@ -45,6 +44,8 @@ pub enum PlatformEvent {
     },
     /// 화면이 잠기면 `true`, 풀리면 `false`.
     ScreenLocked(bool),
+    /// 디스플레이가 잠자기에 들어가면 `true`, 깨어나면 `false`.
+    ScreenAsleep(bool),
     /// 전원 상태가 바뀌었다.
     PowerSource {
         /// 배터리로 동작 중인지.
@@ -124,8 +125,20 @@ pub trait VideoPlayer {
     fn is_playing(&self) -> bool;
 }
 
+/// 플랫폼 이벤트 루프가 부르는 콜백. 런타임이 구현한다.
+///
+/// 콜백은 모두 플랫폼의 메인 스레드에서 불린다. 창과 영상은 이 안에서 만들고 다룬다.
+pub trait PlatformHandler<P: Platform> {
+    /// 이벤트 루프가 시작된 직후 한 번 불린다.
+    fn started(&mut self, platform: &P);
+    /// 일시정지 판단에 쓰는 신호가 왔다.
+    fn event(&mut self, platform: &P, event: PlatformEvent);
+}
+
 /// OS별 기능의 경계. 구현은 `backlit-platform-macos`·`backlit-platform-windows`에 있다.
-pub trait Platform {
+///
+/// 이벤트 루프는 플랫폼이 소유한다. AppKit과 Win32 모두 메인 스레드의 루프에서 창을 다뤄야 하기 때문이다.
+pub trait Platform: Sized {
     /// 이 플랫폼의 바탕화면 창.
     type Surface: WallpaperSurface;
     /// 이 플랫폼의 영상 플레이어.
@@ -137,8 +150,10 @@ pub trait Platform {
     fn create_surface(&self, display: DisplayId) -> Result<Self::Surface>;
     /// 영상 배경. OS 플레이어가 surface에 직접 그린다 (D-A2).
     fn create_video(&self, surface: &Self::Surface, src: &Path) -> Result<Self::Video>;
-    /// 일시정지 판단에 쓰는 신호를 이벤트로 보낸다.
-    fn watch(&self, tx: Sender<PlatformEvent>);
+    /// 이벤트 루프를 돌린다. [`Platform::quit`]이 불리거나 OS가 앱을 끝낼 때까지 돌아오지 않는다.
+    fn run<H: PlatformHandler<Self>>(self, handler: H) -> Result<()>;
+    /// 이벤트 루프를 끝낸다.
+    fn quit(&self);
     /// 전역 화면 좌표 기준 커서 위치. 알 수 없으면 `None`.
     fn cursor_position(&self) -> Option<(f64, f64)>;
 }
