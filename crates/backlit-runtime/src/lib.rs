@@ -68,6 +68,7 @@ struct Instance<P: Platform> {
 /// 디스플레이별 배경화면을 띄우고, 플랫폼 신호에 따라 재생·일시정지한다.
 pub struct Runtime<P: Platform> {
     assignments: Vec<Assignment>,
+    pause_when_occluded: bool,
     instances: Vec<Instance<P>>,
     locked: bool,
     asleep: bool,
@@ -78,10 +79,17 @@ impl<P: Platform> Runtime<P> {
     pub fn new(assignments: Vec<Assignment>) -> Self {
         Self {
             assignments,
+            pause_when_occluded: true,
             instances: Vec::new(),
             locked: false,
             asleep: false,
         }
+    }
+
+    /// 가려졌을 때 멈출지 정한다. 기본은 멈춘다. 잠금·잠자기에는 항상 멈춘다.
+    pub fn pause_when_occluded(mut self, pause: bool) -> Self {
+        self.pause_when_occluded = pause;
+        self
     }
 
     /// 지금 떠 있는 인스턴스 수.
@@ -124,7 +132,7 @@ impl<P: Platform> Runtime<P> {
             let state = PauseState {
                 locked: self.locked,
                 asleep: self.asleep,
-                occluded: inst.occluded,
+                occluded: inst.occluded && self.pause_when_occluded,
             };
             let play = state.should_play();
             if play == inst.video.is_playing() {

@@ -278,3 +278,20 @@ fn rebuild_keeps_lock_state() {
     // 새로 만든 영상은 잠금 중이라 재생을 시작하지 않는다.
     assert_eq!(p.log.borrow().playing(1), Some(false));
 }
+
+#[test]
+fn keep_playing_ignores_occlusion_but_not_lock() {
+    let p = FakePlatform::new(&[1]);
+    let mut rt = Runtime::new(vec![all("a.mp4")]).pause_when_occluded(false);
+    rt.started(&p);
+    rt.event(
+        &p,
+        PlatformEvent::Occluded {
+            display: DisplayId(1),
+            occluded: true,
+        },
+    );
+    assert_eq!(p.log.borrow().playing(1), Some(true));
+    rt.event(&p, PlatformEvent::ScreenLocked(true));
+    assert_eq!(p.log.borrow().playing(1), Some(false));
+}
