@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/backlit-formats",
+    "crates/backlit-render",
+    "crates/backlit-audio",
+    "crates/backlit-platform",
+    "crates/backlit-platform-macos",
+    "crates/backlit-platform-windows",
+    "crates/backlit-runtime",
+    "crates/backlit-ipc",
+    "apps/backlitd",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+repository = "https://github.com/junjuny0227/backlit"
+
+[workspace.dependencies]
+backlit-formats = { path = "crates/backlit-formats" }
+backlit-render = { path = "crates/backlit-render" }
+backlit-audio = { path = "crates/backlit-audio" }
+backlit-platform = { path = "crates/backlit-platform" }
+backlit-platform-macos = { path = "crates/backlit-platform-macos" }
+backlit-platform-windows = { path = "crates/backlit-platform-windows" }
+backlit-runtime = { path = "crates/backlit-runtime" }
+backlit-ipc = { path = "crates/backlit-ipc" }
+raw-window-handle = "0.6"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
