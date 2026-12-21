@@ -3,6 +3,7 @@
 
 mod events;
 mod occlusion;
+mod signals;
 mod surface;
 mod video;
 mod wallpaper;
@@ -157,13 +158,32 @@ impl Platform for MacPlatform {
         if let Some(e) = shared.pending.borrow_mut().pop_front() {
             shared.dispatch(e);
         }
+        let signals = signals::install({
+            let app = app.clone();
+            move || stop_app(&app)
+        });
         app.run();
+        drop(signals);
         drop(observers);
+        // 창·영상을 여기서 정리해 시스템 배경을 되돌린다.
+        drop(shared);
         Ok(())
     }
 
     fn quit(&self) {
-        self.app.stop(None);
+        stop_app(&self.app);
+    }
+
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        let p = NSEvent::mouseLocation();
+        Some((p.x, p.y))
+    }
+}
+
+/// 이벤트 루프를 끝낸다. `app.run()`이 돌아온다.
+fn stop_app(app: &NSApplication) {
+    {
+        app.stop(None);
         // stop은 다음 이벤트를 처리한 뒤에 루프를 끝내므로 빈 이벤트를 하나 넣는다.
         let wake = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
             NSEventType::ApplicationDefined,
@@ -177,12 +197,7 @@ impl Platform for MacPlatform {
             0,
         );
         if let Some(wake) = wake {
-            self.app.postEvent_atStart(&wake, true);
+            app.postEvent_atStart(&wake, true);
         }
-    }
-
-    fn cursor_position(&self) -> Option<(f64, f64)> {
-        let p = NSEvent::mouseLocation();
-        Some((p.x, p.y))
     }
 }
