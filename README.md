@@ -26,7 +26,7 @@ Rust로 만드는 가벼운 라이브 배경화면 엔진이다.
 | `apps/backlitd` | 워커 바이너리. 플랫폼 구현은 여기서만 고른다 |
 | `xtask` | 의존 방향 검사, 메모리 측정 |
 
-지금은 모든 crate가 빈 껍데기다. 코어 crate(`formats`·`render`·`audio`·`runtime`·`platform`)는 `objc2`·`windows`에 의존하지 않는다.
+지금은 모든 crate가 빈 껍데기다. 코어 crate(`backlit-formats`·`backlit-render`·`backlit-audio`·`backlit-runtime`·`backlit-platform`·`backlit-ipc`)는 `objc2`·`windows`에 의존하지 않는다.
 
 ## 개발 명령
 
