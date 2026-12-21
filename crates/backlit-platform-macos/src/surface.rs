@@ -18,6 +18,8 @@ use crate::WindowMap;
 
 /// 디스플레이 하나를 덮는 바탕화면 레벨 창.
 pub struct MacSurface {
+    screen: Retained<NSScreen>,
+    display: DisplayId,
     window: Retained<NSWindow>,
     view: Retained<NSView>,
     windows: WindowMap,
@@ -27,7 +29,7 @@ pub struct MacSurface {
 impl MacSurface {
     pub(crate) fn new(
         mtm: MainThreadMarker,
-        screen: &NSScreen,
+        screen: Retained<NSScreen>,
         display: DisplayId,
         windows: WindowMap,
     ) -> Self {
@@ -62,11 +64,18 @@ impl MacSurface {
         let number = window.windowNumber();
         windows.borrow_mut().insert(number, display);
         Self {
+            screen,
+            display,
             window,
             view,
             windows,
             number,
         }
+    }
+
+    /// 이 창이 덮는 디스플레이.
+    pub(crate) fn screen(&self) -> (&Retained<NSScreen>, DisplayId) {
+        (&self.screen, self.display)
     }
 
     /// 영상 레이어를 붙일 뷰.

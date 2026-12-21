@@ -5,6 +5,7 @@ mod events;
 mod occlusion;
 mod surface;
 mod video;
+mod wallpaper;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -124,7 +125,7 @@ impl Platform for MacPlatform {
         let screen = self.screen(display)?;
         Ok(MacSurface::new(
             self.mtm,
-            &screen,
+            screen,
             display,
             Rc::clone(&self.windows),
         ))
