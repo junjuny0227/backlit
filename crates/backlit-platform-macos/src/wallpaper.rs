@@ -21,6 +21,9 @@ use objc2_foundation::{NSDictionary, NSString, NSURL};
 type Options = Retained<NSDictionary<NSWorkspaceDesktopImageOptionKey, AnyObject>>;
 
 /// 한 디스플레이의 시스템 배경. 떨어뜨리면 원래 배경으로 되돌린다.
+///
+/// 원래 배경 파일이 디스크에 없으면(macOS는 지운 파일도 캐시로 계속 보여 준다) 되돌릴 수 없으므로
+/// 그 디스플레이의 시스템 배경은 건드리지 않는다.
 pub(crate) struct SystemWallpaper {
     screen: Retained<NSScreen>,
     dir: PathBuf,
@@ -42,19 +45,25 @@ impl SystemWallpaper {
         let saved = dir.join(format!("{}-original.txt", display.0));
         let original = match current {
             // 지난 실행이 비정상 종료해 우리 그림이 남아 있으면, 그때 적어 둔 원래 경로를 쓴다.
-            Some(url) if is_ours(&url, &dir) => fs::read_to_string(&saved).ok().map(|p| {
-                (
-                    NSURL::fileURLWithPath(&NSString::from_str(p.trim())),
-                    options,
-                )
-            }),
-            Some(url) => {
-                if let Some(path) = url.path() {
+            Some(url) if is_ours(&url, &dir) => fs::read_to_string(&saved)
+                .ok()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| Path::new(p).exists())
+                .map(|p| (NSURL::fileURLWithPath(&NSString::from_str(&p)), options)),
+            Some(url) => match url.path().map(|p| p.to_string()) {
+                Some(path) if Path::new(&path).exists() => {
                     let _ = fs::create_dir_all(&dir);
-                    let _ = fs::write(&saved, path.to_string());
+                    let _ = fs::write(&saved, &path);
+                    Some((url, options))
                 }
-                Some((url, options))
-            }
+                _ => {
+                    eprintln!(
+                        "backlit: 디스플레이 {}의 원래 배경 파일이 없어 시스템 배경을 바꾸지 않는다",
+                        display.0
+                    );
+                    None
+                }
+            },
             None => None,
         };
         Self {
@@ -68,6 +77,9 @@ impl SystemWallpaper {
 
     /// 프레임을 PNG로 저장하고 시스템 배경으로 건다.
     pub(crate) fn show(&mut self, frame: &CGImage) {
+        if self.original.is_none() {
+            return;
+        }
         self.flip = !self.flip;
         let path = self.dir.join(format!(
             "{}-{}.png",
@@ -79,12 +91,9 @@ impl SystemWallpaper {
             return;
         }
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-        let options = self
-            .original
-            .as_ref()
-            .map(|(_, o)| o.clone())
-            .unwrap_or_default();
-        self.set(&url, &options);
+        if let Some((_, options)) = &self.original {
+            self.set(&url, options);
+        }
     }
 
     fn set(
