@@ -3,6 +3,7 @@
 //! 사용법:
 //!   backlitd play <영상>                         모든 디스플레이에 같은 영상
 //!   backlitd play --display <n> <영상> ...       디스플레이별 영상(0부터, 나머지는 <영상>이 있으면 그것)
+//!   --keep-playing                               다른 창에 가려져도 멈추지 않는다
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -23,13 +24,14 @@ const USAGE: &str = "\
 사용법:
   backlitd play <영상>
   backlitd play --display <n> <영상> [--display <n> <영상> ...] [<영상>]
+  옵션: --keep-playing  다른 창에 가려져도 멈추지 않는다(잠금·잠자기에는 멈춘다)
   backlitd --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("play") => match parse_play(&args[1..]) {
-            Ok(assignments) => play(assignments),
+            Ok(opts) => play(opts),
             Err(msg) => {
                 eprintln!("backlitd: {msg}\n{USAGE}");
                 ExitCode::from(2)
@@ -46,11 +48,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn parse_play(args: &[String]) -> Result<Vec<Assignment>, String> {
+/// `play` 명령의 인자.
+#[derive(Debug)]
+struct PlayOptions {
+    assignments: Vec<Assignment>,
+    keep_playing: bool,
+}
+
+fn parse_play(args: &[String]) -> Result<PlayOptions, String> {
     let mut out: Vec<Assignment> = Vec::new();
+    let mut keep_playing = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if arg == "--display" {
+        if arg == "--keep-playing" {
+            keep_playing = true;
+        } else if arg == "--display" {
             let index = it
                 .next()
                 .and_then(|n| n.parse::<usize>().ok())
@@ -77,15 +89,19 @@ fn parse_play(args: &[String]) -> Result<Vec<Assignment>, String> {
     if let Some(missing) = out.iter().find(|a| !a.video.is_file()) {
         return Err(format!("영상 파일이 없다: {}", missing.video.display()));
     }
-    Ok(out)
+    Ok(PlayOptions {
+        assignments: out,
+        keep_playing,
+    })
 }
 
 #[cfg(target_os = "macos")]
-fn play(assignments: Vec<Assignment>) -> ExitCode {
+fn play(opts: PlayOptions) -> ExitCode {
     use backlit_platform::Platform;
 
-    let result = platform_impl::MacPlatform::new()
-        .and_then(|p| p.run(backlit_runtime::Runtime::new(assignments)));
+    let runtime =
+        backlit_runtime::Runtime::new(opts.assignments).pause_when_occluded(!opts.keep_playing);
+    let result = platform_impl::MacPlatform::new().and_then(|p| p.run(runtime));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -96,7 +112,7 @@ fn play(assignments: Vec<Assignment>) -> ExitCode {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn play(_assignments: Vec<Assignment>) -> ExitCode {
+fn play(_opts: PlayOptions) -> ExitCode {
     eprintln!("backlitd: {PLATFORM_NAME}에서는 아직 play를 지원하지 않는다");
     ExitCode::FAILURE
 }
@@ -126,8 +142,11 @@ mod tests {
     fn parses_per_display_and_default() {
         let file = env!("CARGO_MANIFEST_DIR").to_string() + "/Cargo.toml";
         let got = parse_play(&args(&["--display", "1", &file, &file])).unwrap();
-        assert_eq!(got[0].target, Target::Index(1));
-        assert_eq!(got[1].target, Target::All);
+        assert_eq!(got.assignments[0].target, Target::Index(1));
+        assert_eq!(got.assignments[1].target, Target::All);
+        assert!(!got.keep_playing);
+        let got = parse_play(&args(&["--keep-playing", &file])).unwrap();
+        assert!(got.keep_playing);
         assert!(parse_play(&args(&[&file, &file])).is_err());
     }
 }
