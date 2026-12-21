@@ -151,7 +151,7 @@ pub trait Platform: Sized {
     /// 영상 배경. OS 플레이어가 surface에 직접 그린다 (D-A2).
     fn create_video(&self, surface: &Self::Surface, src: &Path) -> Result<Self::Video>;
     /// 이벤트 루프를 돌린다. [`Platform::quit`]이 불리거나 OS가 앱을 끝낼 때까지 돌아오지 않는다.
-    fn run<H: PlatformHandler<Self>>(self, handler: H) -> Result<()>;
+    fn run<H: PlatformHandler<Self> + 'static>(self, handler: H) -> Result<()>;
     /// 이벤트 루프를 끝낸다.
     fn quit(&self);
     /// 전역 화면 좌표 기준 커서 위치. 알 수 없으면 `None`.

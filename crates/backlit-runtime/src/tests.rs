@@ -127,7 +127,7 @@ impl Platform for FakePlatform {
             log: Rc::clone(&self.log),
         })
     }
-    fn run<H: PlatformHandler<Self>>(self, _handler: H) -> Result<()> {
+    fn run<H: PlatformHandler<Self> + 'static>(self, _handler: H) -> Result<()> {
         Ok(())
     }
     fn quit(&self) {}
