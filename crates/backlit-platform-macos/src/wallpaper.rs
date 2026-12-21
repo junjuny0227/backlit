@@ -124,9 +124,8 @@ impl Drop for SystemWallpaper {
             self.set(url, options);
             let _ = fs::remove_file(self.dir.join(format!("{}-original.txt", self.display.0)));
         }
-        for name in ["a", "b"] {
-            let _ = fs::remove_file(self.dir.join(format!("{}-{name}.png", self.display.0)));
-        }
+        // 그림 파일은 지우지 않는다. 배경 변경은 비동기라, 되돌린 직후 지우면 macOS가
+        // 지워진 파일을 보고 직전 그림으로 되돌아가는 경우가 있었다. 다음 실행이 덮어쓴다.
     }
 }
 
