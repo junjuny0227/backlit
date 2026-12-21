@@ -92,7 +92,9 @@ impl<P: Platform> Runtime<P> {
     fn rebuild(&mut self, platform: &P) {
         // 기존 창을 먼저 닫아야 같은 디스플레이에 창이 겹치지 않는다.
         self.instances.clear();
-        for (display, path) in resolve(&self.assignments, &platform.displays()) {
+        let displays = platform.displays();
+        eprintln!("backlit: 디스플레이 {}개", displays.len());
+        for (display, path) in resolve(&self.assignments, &displays) {
             let surface = match platform.create_surface(display) {
                 Ok(s) => s,
                 Err(e) => {
@@ -133,11 +135,18 @@ impl<P: Platform> Runtime<P> {
             } else {
                 inst.video.pause()
             };
-            if let Err(e) = result {
-                eprintln!(
-                    "backlit: 디스플레이 {} 재생 상태 변경 실패: {e}",
-                    inst.display.0
-                );
+            match result {
+                Ok(()) => eprintln!(
+                    "backlit: 디스플레이 {} {} ({state:?})",
+                    inst.display.0,
+                    if play { "재생" } else { "일시정지" }
+                ),
+                Err(e) => {
+                    eprintln!(
+                        "backlit: 디스플레이 {} 재생 상태 변경 실패: {e}",
+                        inst.display.0
+                    )
+                }
             }
         }
     }
