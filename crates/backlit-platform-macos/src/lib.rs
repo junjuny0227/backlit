@@ -8,6 +8,8 @@ mod surface;
 mod video;
 mod wallpaper;
 
+use wallpaper::Wallpapers;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -16,8 +18,8 @@ use std::rc::Rc;
 use backlit_platform::{
     DisplayId, DisplayInfo, Platform, PlatformError, PlatformEvent, PlatformHandler, Result,
 };
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType,
     NSScreen,
@@ -38,6 +40,7 @@ pub struct MacPlatform {
     mtm: MainThreadMarker,
     app: Retained<NSApplication>,
     windows: WindowMap,
+    wallpapers: Rc<Wallpapers>,
 }
 
 impl MacPlatform {
@@ -52,6 +55,7 @@ impl MacPlatform {
             mtm,
             app,
             windows: Rc::default(),
+            wallpapers: Rc::new(Wallpapers::new()),
         })
     }
 
@@ -133,7 +137,7 @@ impl Platform for MacPlatform {
     }
 
     fn create_video(&self, surface: &MacSurface, src: &Path) -> Result<MacVideo> {
-        MacVideo::new(self.mtm, surface, src)
+        MacVideo::new(self.mtm, surface, src, Rc::clone(&self.wallpapers))
     }
 
     fn run<H: PlatformHandler<Self> + 'static>(self, handler: H) -> Result<()> {
@@ -163,10 +167,13 @@ impl Platform for MacPlatform {
             move || stop_app(&app)
         });
         app.run();
-        drop(signals);
         drop(observers);
-        // 창·영상을 여기서 정리해 시스템 배경을 되돌린다.
+        let mtm = shared.platform.mtm;
+        let wallpapers = Rc::clone(&shared.platform.wallpapers);
+        // 창과 영상을 닫는다.
         drop(shared);
+        restore_wallpapers(&app, mtm, &wallpapers);
+        drop(signals);
         Ok(())
     }
 
@@ -178,6 +185,31 @@ impl Platform for MacPlatform {
         let p = NSEvent::mouseLocation();
         Some((p.x, p.y))
     }
+}
+
+/// 바꾼 시스템 배경을 되돌린다. 지금 Space는 바로 되돌리고, 다른 Space는 사용자가 들를 때
+/// 되돌린다(다른 Space의 배경을 바꾸는 공개 API가 없다). 모두 되돌리거나 시그널을 한 번 더 받으면 끝난다.
+fn restore_wallpapers(app: &NSApplication, mtm: MainThreadMarker, wallpapers: &Rc<Wallpapers>) {
+    wallpapers.restore_visible(NSScreen::screens(mtm));
+    if wallpapers.pending() == 0 {
+        return;
+    }
+    eprintln!(
+        "backlit: 다른 Space {}곳의 배경을 들를 때 되돌린다. 바로 끝내려면 Ctrl+C를 한 번 더 누른다",
+        wallpapers.pending()
+    );
+    let _observer = events::on_space_change({
+        let wallpapers = Rc::clone(wallpapers);
+        let app = app.retain();
+        move || {
+            wallpapers.restore_visible(NSScreen::screens(mtm));
+            if wallpapers.pending() == 0 {
+                eprintln!("backlit: 모든 Space의 배경을 되돌렸다");
+                stop_app(&app);
+            }
+        }
+    });
+    app.run();
 }
 
 /// 이벤트 루프를 끝낸다. `app.run()`이 돌아온다.

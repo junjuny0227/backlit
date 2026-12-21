@@ -162,3 +162,16 @@ fn add(
     };
     obs.entries.push((Retained::clone(center), token));
 }
+
+/// Space가 바뀔 때마다 `f`를 부른다. 돌려준 값을 떨어뜨리면 멈춘다.
+pub(crate) fn on_space_change(f: impl Fn() + 'static) -> Observers {
+    let mut obs = Observers {
+        entries: Vec::new(),
+        timer: None,
+    };
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: NSWorkspace가 정의한 알림 이름 상수를 읽는다.
+    let name = unsafe { NSWorkspaceActiveSpaceDidChangeNotification };
+    add(&mut obs, &workspace, name, move |_| f());
+    obs
+}

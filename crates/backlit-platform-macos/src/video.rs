@@ -1,27 +1,26 @@
 //! `AVPlayerLayer` 영상 배경. OS 하드웨어 디코더를 쓴다(D-A2).
 
-use std::cell::RefCell;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
-use backlit_platform::{PlatformError, Result, VideoPlayer};
+use backlit_platform::{DisplayId, PlatformError, Result, VideoPlayer};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification};
+use objc2_app_kit::{NSScreen, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification};
 use objc2_av_foundation::{
     AVAssetImageGenerator, AVLayerVideoGravityResizeAspectFill, AVPlayerItem, AVPlayerLayer,
     AVPlayerLooper, AVQueuePlayer, AVURLAsset,
 };
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
-use objc2_core_media::{CMTime, kCMTimeZero};
+use objc2_core_media::{CMTime, CMTimeFlags, kCMTimeZero};
 use objc2_foundation::{NSNotification, NSObjectProtocol, NSString, NSURL};
 use objc2_quartz_core::CAAutoresizingMask;
 
 use crate::MacSurface;
-use crate::wallpaper::SystemWallpaper;
+use crate::wallpaper::Wallpapers;
 
 /// 시스템 배경을 영상의 지금 프레임과 맞춘다.
 ///
@@ -31,15 +30,22 @@ struct Poster {
     /// 프레임을 그림으로 뽑는다.
     frames: Retained<AVAssetImageGenerator>,
     player: Retained<AVQueuePlayer>,
-    wallpaper: RefCell<SystemWallpaper>,
+    wallpapers: Rc<Wallpapers>,
+    screen: Retained<NSScreen>,
+    display: DisplayId,
 }
 
 impl Poster {
     fn refresh(&self) {
         // SAFETY: 메인 스레드에서 부른다.
-        let now = unsafe { self.player.currentTime() };
+        let mut now = unsafe { self.player.currentTime() };
+        // 재생 항목이 아직 올라오지 않았으면(시작 직후) 시간이 무효라 첫 프레임을 쓴다.
+        if !now.flags.contains(CMTimeFlags::Valid) {
+            // SAFETY: Core Media가 정의한 상수를 읽는다.
+            now = unsafe { kCMTimeZero };
+        }
         if let Some(frame) = frame_at(&self.frames, now) {
-            self.wallpaper.borrow_mut().show(&frame);
+            self.wallpapers.show(&self.screen, self.display, &frame);
         }
     }
 }
@@ -56,7 +62,12 @@ pub struct MacVideo {
 }
 
 impl MacVideo {
-    pub(crate) fn new(mtm: MainThreadMarker, surface: &MacSurface, src: &Path) -> Result<Self> {
+    pub(crate) fn new(
+        mtm: MainThreadMarker,
+        surface: &MacSurface,
+        src: &Path,
+        wallpapers: Rc<Wallpapers>,
+    ) -> Result<Self> {
         let path = src.canonicalize().map_err(|e| PlatformError::Video {
             path: src.to_path_buf(),
             reason: e.to_string(),
@@ -100,16 +111,15 @@ impl MacVideo {
                 bounds.size.height * scale,
             ));
             let (screen, display) = surface.screen();
-            let mut wallpaper = SystemWallpaper::remember(Retained::clone(screen), display);
-            if let Some(first) = frame_at(&frames, kCMTimeZero) {
-                wallpaper.show(&first);
-            }
-
             let poster = Rc::new(Poster {
                 frames,
                 player: Retained::clone(&player),
-                wallpaper: RefCell::new(wallpaper),
+                wallpapers,
+                screen: Retained::clone(screen),
+                display,
             });
+            // 시작할 때는 아직 재생 전이라 지금 프레임이 첫 프레임이다.
+            poster.refresh();
             let space_observer = observe_space_changes(Rc::downgrade(&poster));
 
             Ok(Self {
