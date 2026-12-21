@@ -2,6 +2,7 @@
 //!
 //! 플랫폼은 신호만 보내고 정책은 여기서 정한다(D-A5). M1에서는 영상 배경만 다룬다.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use backlit_platform::{
@@ -11,7 +12,8 @@ use backlit_platform::{
 /// 배경화면을 걸 디스플레이.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// 따로 지정하지 않은 모든 디스플레이.
+    /// 시작할 때 연결된 디스플레이 가운데 따로 지정하지 않은 것 전부. 한 번만 배정하는 것이라,
+    /// 나중에 연결한 디스플레이는 이 값을 따르지 않는다.
     All,
     /// [`Platform::displays`] 목록의 n번째 디스플레이(0부터).
     Index(usize),
@@ -44,7 +46,7 @@ impl PauseState {
     }
 }
 
-/// 디스플레이마다 어떤 영상을 걸지 정한다. 개별 지정이 `All`보다 우선한다.
+/// 시작할 때 디스플레이마다 어떤 영상을 걸지 정한다. 개별 지정이 `All`보다 우선한다.
 pub fn resolve(assignments: &[Assignment], displays: &[DisplayInfo]) -> Vec<(DisplayId, PathBuf)> {
     let all = assignments.iter().find(|a| a.target == Target::All);
     displays
@@ -66,8 +68,14 @@ struct Instance<P: Platform> {
 }
 
 /// 디스플레이별 배경화면을 띄우고, 플랫폼 신호에 따라 재생·일시정지한다.
+///
+/// 배정은 디스플레이별로 기억한다. 디스플레이를 뺐다 다시 꽂으면 그 디스플레이의 영상이 돌아오고,
+/// 처음 보는 디스플레이는 주 디스플레이의 영상으로 시작한다. 시작할 때 배정하지 않은 디스플레이는
+/// 비워 둔다(시스템 배경을 그대로 보여 준다).
 pub struct Runtime<P: Platform> {
     assignments: Vec<Assignment>,
+    /// 디스플레이별 배정. `None`은 일부러 비워 둔 디스플레이다.
+    chosen: HashMap<DisplayId, Option<PathBuf>>,
     pause_when_occluded: bool,
     instances: Vec<Instance<P>>,
     locked: bool,
@@ -79,6 +87,7 @@ impl<P: Platform> Runtime<P> {
     pub fn new(assignments: Vec<Assignment>) -> Self {
         Self {
             assignments,
+            chosen: HashMap::new(),
             pause_when_occluded: true,
             instances: Vec::new(),
             locked: false,
@@ -102,7 +111,7 @@ impl<P: Platform> Runtime<P> {
         self.instances.clear();
         let displays = platform.displays();
         eprintln!("backlit: 디스플레이 {}개", displays.len());
-        for (display, path) in resolve(&self.assignments, &displays) {
+        for (display, path) in self.choose(&displays) {
             let surface = match platform.create_surface(display) {
                 Ok(s) => s,
                 Err(e) => {
@@ -125,6 +134,24 @@ impl<P: Platform> Runtime<P> {
             });
         }
         self.apply();
+    }
+
+    /// 지금 디스플레이들에 걸 영상. 처음 보는 디스플레이에는 주 디스플레이의 영상을 배정한다.
+    fn choose(&mut self, displays: &[DisplayInfo]) -> Vec<(DisplayId, PathBuf)> {
+        let primary = displays
+            .iter()
+            .find(|d| d.is_primary)
+            .and_then(|d| self.chosen.get(&d.id).cloned().flatten());
+        displays
+            .iter()
+            .filter_map(|d| {
+                self.chosen
+                    .entry(d.id)
+                    .or_insert_with(|| primary.clone())
+                    .clone()
+                    .map(|path| (d.id, path))
+            })
+            .collect()
     }
 
     fn apply(&mut self) {
@@ -162,6 +189,15 @@ impl<P: Platform> Runtime<P> {
 
 impl<P: Platform> PlatformHandler<P> for Runtime<P> {
     fn started(&mut self, platform: &P) {
+        let displays = platform.displays();
+        let assigned = resolve(&self.assignments, &displays);
+        self.chosen = displays
+            .iter()
+            .map(|d| {
+                let path = assigned.iter().find(|(id, _)| *id == d.id);
+                (d.id, path.map(|(_, p)| p.clone()))
+            })
+            .collect();
         self.rebuild(platform);
     }
 

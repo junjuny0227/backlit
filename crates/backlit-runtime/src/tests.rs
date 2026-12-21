@@ -269,6 +269,39 @@ fn display_change_rebuilds_instances() {
 }
 
 #[test]
+fn new_display_starts_with_primary_video() {
+    let p = FakePlatform::new(&[1]);
+    let mut rt = Runtime::new(vec![all("a.mp4")]);
+    rt.started(&p);
+    p.displays.borrow_mut().push(display(7));
+    rt.event(&p, PlatformEvent::DisplaysChanged);
+    assert_eq!(rt.instance_count(), 2);
+    assert!(p.log.borrow().created.contains(&(7, "a.mp4".into())));
+}
+
+#[test]
+fn reconnected_display_gets_its_own_video_back() {
+    let p = FakePlatform::new(&[1, 2]);
+    let mut rt = Runtime::new(vec![at(0, "a.mp4"), at(1, "b.mp4")]);
+    rt.started(&p);
+    let second = p.displays.borrow_mut().pop().unwrap();
+    rt.event(&p, PlatformEvent::DisplaysChanged);
+    p.displays.borrow_mut().push(second);
+    rt.event(&p, PlatformEvent::DisplaysChanged);
+    assert_eq!(p.log.borrow().created.last(), Some(&(2, "b.mp4".into())));
+}
+
+#[test]
+fn display_left_empty_at_start_stays_empty() {
+    let p = FakePlatform::new(&[1, 2]);
+    let mut rt = Runtime::new(vec![at(0, "a.mp4")]);
+    rt.started(&p);
+    assert_eq!(rt.instance_count(), 1);
+    rt.event(&p, PlatformEvent::DisplaysChanged);
+    assert_eq!(rt.instance_count(), 1);
+}
+
+#[test]
 fn rebuild_keeps_lock_state() {
     let p = FakePlatform::new(&[1]);
     let mut rt = Runtime::new(vec![all("a.mp4")]);
