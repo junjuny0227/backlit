@@ -1,10 +1,15 @@
 //! `AVPlayerLayer` 영상 배경. OS 하드웨어 디코더를 쓴다(D-A2).
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::ptr::NonNull;
+use std::rc::{Rc, Weak};
 
 use backlit_platform::{PlatformError, Result, VideoPlayer};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification};
 use objc2_av_foundation::{
     AVAssetImageGenerator, AVLayerVideoGravityResizeAspectFill, AVPlayerItem, AVPlayerLayer,
     AVPlayerLooper, AVQueuePlayer, AVURLAsset,
@@ -12,17 +17,37 @@ use objc2_av_foundation::{
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
 use objc2_core_media::{CMTime, kCMTimeZero};
-use objc2_foundation::{NSString, NSURL};
+use objc2_foundation::{NSNotification, NSObjectProtocol, NSString, NSURL};
 use objc2_quartz_core::CAAutoresizingMask;
 
 use crate::MacSurface;
 use crate::wallpaper::SystemWallpaper;
 
+/// 시스템 배경을 영상의 지금 프레임과 맞춘다.
+///
+/// `setDesktopImageURL`은 지금 Space의 배경만 바꾼다. 전체화면 앱 Space에서 바꾸면 바탕화면 Space에는
+/// 닿지 않으므로, Space가 바뀔 때마다 다시 건다. 그러면 처음 들른 뒤부터는 그 Space에서도 맞는다.
+struct Poster {
+    /// 프레임을 그림으로 뽑는다.
+    frames: Retained<AVAssetImageGenerator>,
+    player: Retained<AVQueuePlayer>,
+    wallpaper: RefCell<SystemWallpaper>,
+}
+
+impl Poster {
+    fn refresh(&self) {
+        // SAFETY: 메인 스레드에서 부른다.
+        let now = unsafe { self.player.currentTime() };
+        if let Some(frame) = frame_at(&self.frames, now) {
+            self.wallpaper.borrow_mut().show(&frame);
+        }
+    }
+}
+
 /// 무음으로 반복 재생하는 영상. 화면을 꽉 채우고 넘치는 부분은 자른다.
 pub struct MacVideo {
-    /// 프레임을 그림으로 뽑는다. 시스템 배경을 영상과 맞출 때 쓴다.
-    frames: Retained<AVAssetImageGenerator>,
-    wallpaper: SystemWallpaper,
+    poster: Rc<Poster>,
+    space_observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     player: Retained<AVQueuePlayer>,
     layer: Retained<AVPlayerLayer>,
     // 반복 재생을 유지하려면 looper가 살아 있어야 한다.
@@ -80,15 +105,41 @@ impl MacVideo {
                 wallpaper.show(&first);
             }
 
-            Ok(Self {
+            let poster = Rc::new(Poster {
                 frames,
-                wallpaper,
+                player: Retained::clone(&player),
+                wallpaper: RefCell::new(wallpaper),
+            });
+            let space_observer = observe_space_changes(Rc::downgrade(&poster));
+
+            Ok(Self {
+                poster,
+                space_observer,
                 player,
                 layer,
                 _looper: looper,
                 playing: false,
             })
         }
+    }
+}
+
+fn observe_space_changes(poster: Weak<Poster>) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+        if let Some(poster) = poster.upgrade() {
+            poster.refresh();
+        }
+    });
+    // SAFETY: Space 변경 알림은 메인 스레드에서 온다. 이름은 NSWorkspace가 정의한 상수다.
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceActiveSpaceDidChangeNotification),
+                None,
+                None,
+                &block,
+            )
     }
 }
 
@@ -120,11 +171,7 @@ impl VideoPlayer for MacVideo {
         unsafe { self.player.pause() };
         self.playing = false;
         // 멈춘 프레임을 시스템 배경에도 걸어, Space 전환 중에 비쳐도 같은 그림이 보이게 한다.
-        // SAFETY: 메인 스레드에서 부른다.
-        let now = unsafe { self.player.currentTime() };
-        if let Some(frame) = frame_at(&self.frames, now) {
-            self.wallpaper.show(&frame);
-        }
+        self.poster.refresh();
         Ok(())
     }
 
@@ -137,6 +184,9 @@ impl Drop for MacVideo {
     fn drop(&mut self) {
         // SAFETY: 위와 같다.
         unsafe {
+            NSWorkspace::sharedWorkspace()
+                .notificationCenter()
+                .removeObserver(self.space_observer.as_ref());
             self.player.pause();
             self.layer.removeFromSuperlayer();
         }
