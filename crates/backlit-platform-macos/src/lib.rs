@@ -2,6 +2,7 @@
 #![cfg(target_os = "macos")]
 
 mod events;
+mod occlusion;
 mod surface;
 mod video;
 
