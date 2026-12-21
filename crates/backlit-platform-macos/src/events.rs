@@ -10,6 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{
@@ -19,6 +21,9 @@ use objc2_foundation::{
 
 use crate::WindowMap;
 use crate::occlusion::{self, Tracker};
+
+/// 가림 확인 주기(초).
+const POLL_SECS: f64 = 0.5;
 
 type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
@@ -93,10 +98,11 @@ pub(crate) fn observe(emit: impl Fn(PlatformEvent) + 'static, windows: WindowMap
         fixed(&emit, PlatformEvent::ScreenLocked(false)),
     );
 
-    // 가림은 알림이 없어 1초마다 창 목록을 읽는다(occlusion.rs).
+    // 가림은 알림이 없어 창 목록을 직접 읽는다(occlusion.rs). 앱 전환·숨김·Space 전환 때는 바로,
+    // 그 밖의 변화(창 최소화, 크기 조절 등)는 0.5초 주기로 잡는다.
     let emit_occ = Rc::clone(&emit);
     let tracker = RefCell::new(Tracker::default());
-    let tick = RcBlock::new(move |_: NonNull<NSTimer>| {
+    let check: Rc<dyn Fn()> = Rc::new(move || {
         let displays: Vec<_> = windows
             .borrow()
             .values()
@@ -109,9 +115,24 @@ pub(crate) fn observe(emit: impl Fn(PlatformEvent) + 'static, windows: WindowMap
             emit_occ(PlatformEvent::Occluded { display, occluded });
         }
     });
+    // SAFETY: NSWorkspace가 정의한 알림 이름 상수를 읽는다.
+    let app_changes = unsafe {
+        [
+            NSWorkspaceDidActivateApplicationNotification,
+            NSWorkspaceDidHideApplicationNotification,
+            NSWorkspaceDidUnhideApplicationNotification,
+            NSWorkspaceActiveSpaceDidChangeNotification,
+        ]
+    };
+    for name in app_changes {
+        let check = Rc::clone(&check);
+        add(&mut obs, &workspace, name, move |_| check());
+    }
+    let tick = RcBlock::new(move |_: NonNull<NSTimer>| check());
     // SAFETY: 메인 스레드의 런 루프에 타이머를 건다.
-    obs.timer =
-        Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, true, &tick) });
+    obs.timer = Some(unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_repeats_block(POLL_SECS, true, &tick)
+    });
 
     obs
 }
