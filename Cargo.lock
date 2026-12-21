@@ -63,6 +63,7 @@ dependencies = [
 name = "backlitd"
 version = "0.0.0"
 dependencies = [
+ "backlit-platform",
  "backlit-platform-macos",
  "backlit-platform-windows",
  "backlit-runtime",

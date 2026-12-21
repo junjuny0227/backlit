@@ -14,6 +14,7 @@ backlit-runtime.workspace = true
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+backlit-platform.workspace = true
 backlit-platform-macos.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
