@@ -41,7 +41,7 @@ cargo xtask bench --cmd "<command>" --wait <secs> [--label <s>] [--out <file.jso
                     # 명령을 띄우고 wait초 뒤 트리와 새로 뜬 디코더를 잰 다음 종료한다 (macOS)
 ```
 
-CI(GitHub Actions)는 macOS와 Windows에서 앞의 네 명령을 돌린다.
+CI(GitHub Actions)는 macOS·Windows·Linux에서 앞의 네 명령을 돌린다. Linux 플랫폼 구현은 아직 없고(0.1 이후), Linux CI는 코어 crate가 Linux에서도 빌드되는지만 확인한다.
 
 ## 측정 원칙
 
